@@ -1,0 +1,17 @@
+torch
+transformers
+accelerate
+tokenizers
+huggingface_hub
+pandas
+openpyxl
+pyarrow
+numpytorch
+transformers
+accelerate
+tokenizers
+huggingface_hub
+pandas
+openpyxl
+pyarrow
+numpy
