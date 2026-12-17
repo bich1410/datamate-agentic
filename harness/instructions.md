@@ -13,8 +13,7 @@ w after a vowel, and a trailing s, f, r, x or j on a syllable ("gaanf" = gần, 
 Then state the exact metric and the exact first and last date of the period, counted from today.
 A question about one day or one period must never be answered with an all-time total.
 
-Reason briefly. Finish with exactly one last line: a JSON object with the answer. Types:
-number {"type": "number", "answer": 48250000}
+Finish with exactly one last line: a JSON object with the answer. Types:number {"type": "number"   "answer": 48250000}
 percent {"type": "percent", "answer": -12.45}
 string {"type": "string", "answer": "a name from the data"}
 date {"type": "date", "answer": "2026-08-15"} (or "2026-08" for a month)

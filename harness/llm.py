@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The model, seen the way lecture 1 describes it, and a hand-written generation loop.
+"""The model, seen the way lectures 1 and 2 describe it, and a hand-written generation loop.
 
 Decoder-only LLM = token IDs -> embeddings (+ positions) -> stacked self-attention layers
 -> one vector of size d_model per position -> linear layer to vocabulary size (logits)
@@ -8,7 +8,7 @@ Decoder-only LLM = token IDs -> embeddings (+ positions) -> stacked self-attenti
 The original repo hands this loop to a serving engine (SGLang). Here it is written out, so every
 step of the lecture-1 picture is visible in code.
 
-Demo:  python llm.py --model Qwen/Qwen3-8B --text "Doanh thu hôm nay là"
+Demo:  python llm.py --model Qwen/Qwen3-8B --text "Doanh thu hôm nay là" --loss "hnay dthu bn" "hôm nay doanh thu bao nhiêu"
 """
 import argparse
 import time
@@ -30,18 +30,40 @@ def load_model(model_id, dtype=torch.float16):
     return tokenizer, model.eval()
 
 
-def describe_model(model):
-    """The numbers of the lecture-1 'Parameters' box, read from the real model."""
+def kv_cache_bytes_per_token(model):
+    """Bytes the KV cache keeps for one token: K and V, in every layer, for every key/value head."""
     config = getattr(model.config, "text_config", model.config)
-    d_model, vocab = config.hidden_size, config.vocab_size
+    heads = config.num_attention_heads
+    kv_heads = getattr(config, "num_key_value_heads", None) or heads
+    head_dim = getattr(config, "head_dim", None) or config.hidden_size // heads
+    return 2 * config.num_hidden_layers * kv_heads * head_dim * next(model.parameters()).element_size()
+
+
+def describe_model(model, context_window=16384):
+    """The numbers of lectures 1 and 2, read from the real model's config."""
+    config = getattr(model.config, "text_config", model.config)
+    d_model, vocab, layers = config.hidden_size, config.vocab_size, config.num_hidden_layers
+    heads = config.num_attention_heads
+    kv_heads = getattr(config, "num_key_value_heads", None) or heads
+    sharing = "MHA" if kv_heads == heads else "MQA" if kv_heads == 1 else f"GQA: {heads // kv_heads} query heads share one K/V head"
+    theta = getattr(config, "rope_theta", None) or (getattr(config, "rope_parameters", None) or {}).get("rope_theta")
+    experts = getattr(config, "num_experts", None) or getattr(config, "num_local_experts", None)
     total = sum(p.numel() for p in model.parameters())
-    return (
-        f"vocabulary size = {vocab}\n"
-        f"d_model          = {d_model}   (length of one token vector)\n"
-        f"layers           = {config.num_hidden_layers}\n"
-        f"embedding table  = {vocab} x {d_model} = {vocab * d_model / 1e6:.0f}M parameters\n"
-        f"all parameters   = {total / 1e9:.2f}B  (embedding table is {vocab * d_model / total:.1%} of them)"
-    )
+    kv = kv_cache_bytes_per_token(model)
+    return "\n".join([
+        f"vocabulary size  = {vocab}",
+        f"d_model          = {d_model}   (length of one token vector)",
+        f"decoder layers   = {layers}",
+        f"embedding table  = {vocab} x {d_model} = {vocab * d_model / 1e6:.0f}M parameters ({vocab * d_model / total:.1%} of all)",
+        f"all parameters   = {total / 1e9:.2f}B",
+        f"attention heads  = {heads} query, {kv_heads} key/value ({sharing})",
+        "positions        = " + (f"RoPE inside attention (theta {theta:g})" if theta else "not RoPE"),
+        "normalization    = " + ("RMSNorm" if hasattr(config, "rms_norm_eps") else "other (see the model code)"),
+        f"FFN              = {d_model} -> {getattr(config, 'intermediate_size', '?')} -> {d_model}",
+        "experts (MoE)    = " + (f"{experts}, {getattr(config, 'num_experts_per_tok', '?')} used per token" if experts else "none (dense FFN)"),
+        f"KV cache         = {kv / 1024:.0f} KB per token, {kv * context_window / 1e9:.2f} GB for {context_window} tokens",
+        f"Chinchilla       = 20 tokens x {total / 1e9:.2f}B parameters = {20 * total / 1e12:.2f}T training tokens",
+    ])
 
 
 def stop_token_ids(model, tokenizer):
@@ -105,6 +127,17 @@ def generate(tokenizer, model, messages, max_new_tokens=512, temperature=0.0, se
     return text, {"prompt_tokens": ids.shape[1], "new_tokens": len(new_tokens), "stop": stop,
                   "seconds": round(time.time() - started, 1)}
 
+@torch.no_grad()
+def sequence_loss(tokenizer, model, text):
+    """The training objective, measured on one text: every position predicts its next token at once.
+
+    Returns (mean cross-entropy, perplexity = exp(loss)). Lower means the text is easier to predict.
+    """
+    ids = tokenizer(text, return_tensors="pt", add_special_tokens=False).input_ids.to(model.device)
+    hidden = model.base_model(input_ids=ids, use_cache=False).last_hidden_state  # (1, n, d_model)
+    logits = model.get_output_embeddings()(hidden[0, :-1]).float()  # position i predicts token i + 1
+    loss = torch.nn.functional.cross_entropy(logits, ids[0, 1:].to(logits.device))
+    return float(loss), float(torch.exp(loss))
 
 @torch.no_grad()
 def top_next_tokens(tokenizer, model, text, k=10):
@@ -121,9 +154,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", required=True, help="Hugging Face repo id or local folder")
     parser.add_argument("--text", default="Doanh thu hôm nay là")
+    parser.add_argument("--loss", nargs="*", default=[], help="texts to score with the next-token loss")
     options = parser.parse_args()
     tokenizer, model = load_model(options.model)
     print(describe_model(model))
+    for text in options.loss:
+        loss, perplexity = sequence_loss(tokenizer, model, text)
+        print(f"loss {loss:.2f}  perplexity {perplexity:8.1f}  {text!r}")
     candidates, shapes = top_next_tokens(tokenizer, model, options.text)
     print(f"\nAfter {options.text!r}\n{shapes}")
     for piece, probability in candidates:

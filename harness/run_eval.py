@@ -1,12 +1,23 @@
 #!/usr/bin/env python3
-"""One question -> one model answer. Later lectures grow this file into full agent sessions."""
+"""One question -> prompt -> one or several model attempts -> one answer."""
 import json
 import pathlib
 
+import fewshot
 import llm
 import tokens
+from score import is_correct, valid_format
 
 ROOT = pathlib.Path(__file__).resolve().parent
+
+# How the model should reason before its final JSON line (--reasoning).
+REASONING = {
+    "direct": "Do not explain. Output only the final JSON line.",
+    "cot": ("Think step by step before answering, in a few short lines: 1) the question in standard Vietnamese, "
+            "2) the metric and the exact first and last date, 3) the table and columns that hold it and whether "
+            "the catalog is enough, 4) the answer. Then the final JSON line."),
+    "thinking": "End with the final JSON line.",  # the model first reasons in its own trained thinking mode
+}
 
 
 def load_jsonl(path):
@@ -57,15 +68,61 @@ def question_prompt(q, split, tables, tok, catalog_tokens):
             f"{catalog}\n\nQuestion: {q['question']}")
 
 
-def run_session(q, split, tables, tok, tokenizer, model, args):
-    """Prompt -> token budget check -> generation -> parsed answer."""
-    system, user = system_prompt(split, args.instructions), question_prompt(q, split, tables, tok, args.catalog_tokens)
-    parts = {"system": system, "question": user}
-    print(f"{q['id']}\n{tokens.budget_table(tok, parts, args.context_window)}", flush=True)
-    need = sum(tokens.count(tok, text) for text in parts.values()) + args.max_new_tokens + 64  # 64: chat-template tokens
-    if need > args.context_window:
-        return {"pred": None, "text": "", "info": {"skipped": f"needs {need} tokens, window is {args.context_window}"}}
-    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-    text, info = llm.generate(tokenizer, model, messages, max_new_tokens=args.max_new_tokens,
-                              temperature=args.temperature, seed=args.seed, enable_thinking=args.thinking)
+def build_messages(q, split, tables, tok, args, examples):
+    """System (shared) + few-shot turns + this question. Also returns the parts, for the token table."""
+    system = system_prompt(split, args.instructions)
+    shots = fewshot.messages(fewshot.pick(examples, q, args.shots, args.seed)) if args.shots else []
+    user = question_prompt(q, split, tables, tok, args.catalog_tokens) + "\n\n" + REASONING[args.reasoning]
+    parts = {"system": system, "examples": "\n".join(m["content"] for m in shots), "question": user}
+    return [{"role": "system", "content": system}, *shots, {"role": "user", "content": user}], parts
+
+
+def run_session(messages, tokenizer, model, args, temperature, seed):
+    """One attempt: generation -> parsed answer."""
+    text, info = llm.generate(tokenizer, model, messages, max_new_tokens=args.max_new_tokens, temperature=temperature,
+                              seed=seed, enable_thinking=args.reasoning == "thinking")
     return {"pred": final_json(text), "text": text, "info": info}
+
+
+def answered(pred):
+    """An attempt that gave a real answer (unanswerable counts) in a valid format."""
+    return isinstance(pred, dict) and pred.get("type") not in (None, "abstain") and valid_format(pred)
+
+
+def agree(a, b):
+    """True when two attempts would be scored as the same answer."""
+    return a.get("type") == b.get("type") and is_correct(b, a)
+
+
+def vote_groups(preds):
+    """Groups the answered attempts that agree, largest group first."""
+    groups = []
+    for pred in filter(answered, preds):
+        for group in groups:
+            if agree(group[0], pred):
+                group.append(pred)
+                break
+        else:
+            groups.append([pred])
+    return sorted(groups, key=len, reverse=True)
+
+
+def solve(q, split, tables, tok, tokenizer, model, args, examples):
+    """--votes 1: one attempt. --votes N: self-consistency, N sampled attempts with their own seeds, then a vote.
+
+    The answer is kept only when at least --vote-k attempts agree and no other group is as large; otherwise abstain.
+    """
+    messages, parts = build_messages(q, split, tables, tok, args, examples)
+    print(f"{q['id']}\n{tokens.budget_table(tok, parts, args.context_window)}", flush=True)
+    need = sum(tokens.count(tok, text) for text in parts.values()) + args.max_new_tokens + 8 * len(messages) + 32
+    if need > args.context_window:
+        return {"final": None, "stage": f"skipped: needs {need} tokens, window is {args.context_window}", "attempts": []}
+    if args.votes <= 1:
+        attempt = run_session(messages, tokenizer, model, args, args.temperature, args.seed)
+        return {"final": attempt["pred"], "stage": "single", "attempts": [attempt]}
+    attempts = [run_session(messages, tokenizer, model, args, args.vote_temperature, 1000 + i) for i in range(args.votes)]
+    groups = vote_groups([a["pred"] for a in attempts])
+    top = groups[0] if groups else []
+    if len(top) >= args.vote_k and not (len(groups) > 1 and len(groups[1]) == len(top)):
+        return {"final": top[0], "stage": f"vote {len(top)} of {args.votes}", "attempts": attempts}
+    return {"final": {"type": "abstain"}, "stage": f"split {len(top)} of {args.votes}", "attempts": attempts}
