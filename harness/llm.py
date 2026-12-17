@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """The model, seen the way lectures 1 and 2 describe it, and a hand-written generation loop.
+Lecture 6: the loop also hands the tool definitions to the chat template, for the agent.
 
 Decoder-only LLM = token IDs -> embeddings (+ positions) -> stacked self-attention layers
 -> one vector of size d_model per position -> linear layer to vocabulary size (logits)
@@ -14,29 +15,49 @@ import argparse
 import time
 
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoConfig, AutoModelForCausalLM, AutoModelForImageTextToText, AutoTokenizer
 
 
 def load_model(model_id, dtype=torch.float16):
-    """Tokenizer + model. fp16 because a T4 has no bf16; device_map="auto" splits layers over the GPUs."""
+    """Tokenizer + model. fp16 because a T4 has no bf16; device_map="auto" splits layers over the GPUs.
+
+    A quantized checkpoint of a multimodal model (such as an AWQ int4 Ornith) is loaded with its own class:
+    its list of layers left unquantized uses that class's layer names. One short forward pass then unpacks
+    the 4-bit weights, which happens only when the whole model is called, never when the backbone alone is.
+    """
     tokenizer = AutoTokenizer.from_pretrained(model_id)
     on_gpu = torch.cuda.is_available()
     dtype = dtype if on_gpu else torch.float32  # half precision is for the GPU; a CPU run uses fp32
     device_map = "auto" if on_gpu else None
+    config = AutoConfig.from_pretrained(model_id)
+    multimodal = (getattr(config, "architectures", None) or [""])[0].endswith("ForConditionalGeneration")
+    loader = AutoModelForImageTextToText if multimodal and hasattr(config, "quantization_config") else AutoModelForCausalLM
     try:
-        model = AutoModelForCausalLM.from_pretrained(model_id, dtype=dtype, device_map=device_map)
+        model = loader.from_pretrained(model_id, dtype=dtype, device_map=device_map)
     except TypeError:  # older transformers call the argument torch_dtype
-        model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=dtype, device_map=device_map)
-    return tokenizer, model.eval()
+        model = loader.from_pretrained(model_id, torch_dtype=dtype, device_map=device_map)
+    model.eval()
+    with torch.no_grad():
+        model(input_ids=torch.tensor([[tokenizer.eos_token_id or 0]], device=model.device))
+    return tokenizer, model
+
+
+def attention_layers(config):
+    """(full-attention layers, linear-attention layers). Hybrid models such as Ornith mix both kinds."""
+    kinds = getattr(config, "layer_types", None) or ["full_attention"] * config.num_hidden_layers
+    return kinds.count("full_attention"), len(kinds) - kinds.count("full_attention")
 
 
 def kv_cache_bytes_per_token(model):
-    """Bytes the KV cache keeps for one token: K and V, in every layer, for every key/value head."""
+    """Bytes the KV cache keeps for one token: K and V, in every full-attention layer, for every key/value head.
+
+    Linear-attention layers keep one fixed-size state instead, whatever the length.
+    """
     config = getattr(model.config, "text_config", model.config)
     heads = config.num_attention_heads
     kv_heads = getattr(config, "num_key_value_heads", None) or heads
     head_dim = getattr(config, "head_dim", None) or config.hidden_size // heads
-    return 2 * config.num_hidden_layers * kv_heads * head_dim * next(model.parameters()).element_size()
+    return 2 * attention_layers(config)[0] * kv_heads * head_dim * 2  # 2 bytes per number in fp16
 
 
 def describe_model(model, context_window=16384):
@@ -53,7 +74,7 @@ def describe_model(model, context_window=16384):
     return "\n".join([
         f"vocabulary size  = {vocab}",
         f"d_model          = {d_model}   (length of one token vector)",
-        f"decoder layers   = {layers}",
+        f"decoder layers   = {layers}: {attention_layers(config)[0]} full attention, {attention_layers(config)[1]} linear attention",
         f"embedding table  = {vocab} x {d_model} = {vocab * d_model / 1e6:.0f}M parameters ({vocab * d_model / total:.1%} of all)",
         f"all parameters   = {total / 1e9:.2f}B",
         f"attention heads  = {heads} query, {kv_heads} key/value ({sharing})",
@@ -94,15 +115,18 @@ def pick(logits, temperature, rng):
 
 @torch.no_grad()
 def generate(tokenizer, model, messages, max_new_tokens=512, temperature=0.0, seed=0,
-             enable_thinking=False, prefill_chunk=2048):
-    """Chat messages -> (answer text, info). One loop iteration = one token.
+             enable_thinking=False, prefill_chunk=2048, tools=None):
+    """Chat messages (+ tool definitions) -> (answer text, info). One loop iteration = one token.
+
+    With tools, the chat template writes their definitions and the expected call format into the system turn;
+    the model then answers with text that may contain tool calls, which agent.py reads.
 
     The model is run in two phases. Prefill: the whole prompt goes through at once. Decode: from then on
     only the newest token goes in; the earlier tokens' keys (K) and values (V) are kept in `past`
     instead of being recomputed (the "KV cache", covered properly in lecture 5).
     """
     prompt = tokenizer.apply_chat_template(
-        messages, tokenize=False, add_generation_prompt=True, enable_thinking=enable_thinking)
+        messages, tools=tools, tokenize=False, add_generation_prompt=True, enable_thinking=enable_thinking)
     ids = tokenizer(prompt, return_tensors="pt", add_special_tokens=False).input_ids.to(model.device)
     backbone, stops, rng = model.base_model, stop_token_ids(model, tokenizer), torch.Generator().manual_seed(seed)
     started, past = time.time(), None
@@ -127,6 +151,7 @@ def generate(tokenizer, model, messages, max_new_tokens=512, temperature=0.0, se
     return text, {"prompt_tokens": ids.shape[1], "new_tokens": len(new_tokens), "stop": stop,
                   "seconds": round(time.time() - started, 1)}
 
+
 @torch.no_grad()
 def sequence_loss(tokenizer, model, text):
     """The training objective, measured on one text: every position predicts its next token at once.
@@ -138,6 +163,7 @@ def sequence_loss(tokenizer, model, text):
     logits = model.get_output_embeddings()(hidden[0, :-1]).float()  # position i predicts token i + 1
     loss = torch.nn.functional.cross_entropy(logits, ids[0, 1:].to(logits.device))
     return float(loss), float(torch.exp(loss))
+
 
 @torch.no_grad()
 def top_next_tokens(tokenizer, model, text, k=10):

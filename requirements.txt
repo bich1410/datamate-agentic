@@ -1,14 +1,7 @@
 torch
 transformers
 accelerate
-tokenizers
-huggingface_hub
-pandas
-openpyxl
-pyarrow
-numpytorch
-transformers
-accelerate
+compressed-tensors
 tokenizers
 huggingface_hub
 pandas
