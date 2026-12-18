@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DataMate Agent</title>
+<style>
+  :root{
+    --bg:#0f1420; --panel:#171e2e; --panel2:#1e2740; --line:#2a3552;
+    --text:#e8ecf6; --muted:#8e9bb8; --accent:#4f8cff; --accent2:#7c5cff;
+    --user:#2f5fd0; --ok:#3ddc97; --err:#ff6b6b; --warn:#f5b942;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{background:var(--bg);color:var(--text);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column}
+  button,select,input{font:inherit}
+  button{cursor:pointer}
+  header{display:flex;align-items:center;gap:12px;padding:12px 22px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .logo{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:grid;place-items:center;font-weight:700}
+  header h1{font-size:18px;margin:0}
+  header small{color:var(--muted);display:block;font-size:12px}
+  .grow{flex:1}
+  .status{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--muted)}
+  .dot.ok{background:var(--ok)} .dot.err{background:var(--err)} .dot.warn{background:var(--warn)}
+  .ghost{background:none;border:1px solid var(--line);color:var(--text);padding:6px 12px;border-radius:8px}
+  .ghost:hover{background:var(--panel2)}
+  .bar{display:flex;gap:10px;align-items:center;padding:10px 22px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap;font-size:14px}
+  .bar label{color:var(--muted)}
+  select,input[type=text],input[type=date]{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+  select{max-width:340px}
+  #chat{flex:1;overflow-y:auto;padding:24px 0}
+  .wrap{max-width:900px;margin:0 auto;padding:0 20px}
+  .msg{display:flex;gap:12px;margin-bottom:22px}
+  .msg.user{flex-direction:row-reverse}
+  .avatar{flex:none;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:700;background:var(--panel2)}
+  .msg.bot .avatar{background:linear-gradient(135deg,var(--accent),var(--accent2))}
+  .bubble{max-width:calc(100% - 50px);min-width:0;padding:12px 16px;border-radius:14px;background:var(--panel);border:1px solid var(--line);word-wrap:break-word}
+  .msg.bot .bubble{flex:1}
+  .msg.user .bubble{background:var(--user);border-color:var(--user)}
+  .meta{font-size:12px;color:var(--muted);margin-bottom:6px}
+  .big{font-size:28px;font-weight:700;letter-spacing:.2px}
+  .badge{display:inline-block;font-size:11px;text-transform:uppercase;letter-spacing:.06em;padding:2px 8px;border-radius:999px;background:var(--panel2);color:var(--muted);margin-left:8px;vertical-align:middle}
+  .warnbox{color:var(--warn)}
+  .errbox{color:var(--err)}
+  table{border-collapse:collapse;margin-top:6px;font-size:14px}
+  th,td{border:1px solid var(--line);padding:6px 10px;text-align:left}
+  th{background:var(--panel2)}
+  .tablewrap{overflow-x:auto}
+  ul.ans{margin:6px 0 0;padding-left:22px}
+  .proc{margin-top:14px;border:1px solid var(--line);border-radius:10px;background:#131a2a}
+  .proc>summary{cursor:pointer;padding:8px 12px;color:var(--muted);font-size:14px}
+  .step{padding:10px 12px;border-top:1px solid var(--line);font-size:14px}
+  .step .h{color:var(--accent);font-weight:600;margin-bottom:6px}
+  .call{margin-top:6px}
+  .call .t{font-size:12px;color:var(--muted);margin:6px 0 2px}
+  .deny{color:var(--err)}
+  pre{background:#0b0f1a;border:1px solid var(--line);border-radius:8px;padding:10px 12px;overflow-x:auto;margin:0;font:13px/1.5 ui-monospace,Consolas,monospace;color:#cfe0ff;white-space:pre-wrap;word-break:break-word;max-height:280px;overflow-y:auto}
+  pre.out{color:#b8e6c9}
+  details.r{margin:4px 0}
+  details.r>summary{cursor:pointer;color:var(--muted);font-size:13px}
+  .working{display:flex;align-items:center;gap:10px;color:var(--muted);padding:8px 12px;border-top:1px solid var(--line);font-size:14px}
+  .typing span{display:inline-block;width:7px;height:7px;margin:0 2px;border-radius:50%;background:var(--muted);animation:b 1.1s infinite}
+  .typing span:nth-child(2){animation-delay:.18s} .typing span:nth-child(3){animation-delay:.36s}
+  @keyframes b{0%,60%,100%{transform:translateY(0);opacity:.4}30%{transform:translateY(-5px);opacity:1}}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+  .chip{background:var(--panel);border:1px solid var(--line);color:var(--text);padding:7px 14px;border-radius:999px;font-size:14px;text-align:left}
+  .chip:hover{border-color:var(--accent);background:var(--panel2)}
+  footer{background:var(--panel);border-top:1px solid var(--line);padding:14px 0 18px}
+  form{display:flex;gap:10px}
+  textarea{flex:1;resize:none;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font:inherit;max-height:140px}
+  textarea:focus,input:focus,select:focus{outline:2px solid var(--accent);border-color:transparent}
+  .send{background:linear-gradient(135deg,var(--accent),var(--accent2));border:0;color:#fff;border-radius:12px;padding:0 24px;font-weight:600}
+  .send:disabled{opacity:.5;cursor:not-allowed}
+  .welcome{text-align:center;color:var(--muted);margin:7vh 0 24px}
+  .welcome h2{color:var(--text);margin:0 0 6px}
+  dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:22px;width:min(520px,92vw)}
+  dialog::backdrop{background:#0009}
+  dialog label{display:block;font-size:13px;color:var(--muted);margin:14px 0 4px}
+  dialog input[type=text]{width:100%}
+  .row{display:flex;align-items:center;gap:8px;margin-top:14px}
+  .row label{margin:0;color:var(--text)}
+  .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">AI</div>
+  <div>
+    <h1>DataMate Agent</h1>
+    <small>Hỏi đáp dữ liệu doanh nghiệp · agent = LLM + harness</small>
+  </div>
+  <div class="grow"></div>
+  <div class="status"><span class="dot" id="dot"></span><span id="statusText">chưa kết nối</span></div>
+  <button class="ghost" id="clearBtn">Xoá chat</button>
+  <button class="ghost" id="settingsBtn">⚙ Cài đặt</button>
+</header>
+
+<div class="bar">
+  <label for="biz">Doanh nghiệp</label><select id="biz"></select>
+  <label for="date">Ngày hỏi</label><input type="date" id="date">
+</div>
+
+<div id="chat"><div class="wrap" id="messages">
+  <div class="welcome" id="welcome">
+    <h2>Xin chào 👋</h2>
+    <div>Chọn doanh nghiệp, đặt câu hỏi — agent sẽ tự viết code pandas, kiểm tra rồi trả lời.</div>
+  </div>
+</div></div>
+
+<footer><div class="wrap">
+  <div class="chips" id="chips"></div>
+  <form id="form">
+    <textarea id="input" rows="1" placeholder="Nhập câu hỏi… (Enter để gửi, Shift+Enter xuống dòng)"></textarea>
+    <button class="send" id="sendBtn" type="submit">Gửi</button>
+  </form>
+</div></footer>
+
+<dialog id="dlg">
+  <h3 style="margin:0">Cài đặt kết nối</h3>
+  <label for="url">Địa chỉ server của agent</label>
+  <input type="text" id="url" placeholder="https://xxxx.trycloudflare.com">
+  <div class="row"><input type="checkbox" id="mock"><label for="mock">Chế độ tập dượt (giả lập, không cần server)</label></div>
+  <div class="actions">
+    <button class="ghost" id="testBtn" type="button">Kiểm tra kết nối</button>
+    <button class="send" id="saveBtn" type="button" style="padding:8px 20px">Lưu</button>
+  </div>
+</dialog>
+
+<script>
+/* ============ CẤU HÌNH ============ */
+const DEFAULTS = { url: "http://localhost:8000", mock: true };
+const MOCK_META = {
+  businesses: [{id:"demo_quan_cafe", name:"Quán cà phê Hạt Nắng (dữ liệu giả lập)"}],
+  samples: [
+    {question:"Doanh thu hôm qua của quán là bao nhiêu?", business_id:"demo_quan_cafe", as_of_date:"2026-08-16"},
+    {question:"Món nào bán chạy nhất tuần trước?", business_id:"demo_quan_cafe", as_of_date:"2026-08-16"},
+    {question:"Tồn kho nguyên liệu còn bao nhiêu?", business_id:"demo_quan_cafe", as_of_date:"2026-08-16"}
+  ]
+};
+
+/* ============ TIỆN ÍCH ============ */
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const fmtNum = n => (typeof n === "number" ? n.toLocaleString("vi-VN", {maximumFractionDigits: 2}) : String(n));
+
+let cfg = {...DEFAULTS};
+try { cfg = {...DEFAULTS, ...JSON.parse(localStorage.getItem("zaic_cfg") || "{}")}; } catch(e){}
+const qs = new URLSearchParams(location.search);        // mở index.html?api=https://xxx.trycloudflare.com
+if (qs.get("api")) { cfg.url = qs.get("api"); cfg.mock = false; localStorage.setItem("zaic_cfg", JSON.stringify(cfg)); }
+const base = () => cfg.url.trim().replace(/\/+$/, "");
+let busy = false, meta = {businesses: [], samples: []};
+
+/* ============ TRẠNG THÁI & DỮ LIỆU ============ */
+function setStatus(kind, text){ $("dot").className = "dot " + kind; $("statusText").textContent = text; }
+
+async function checkHealth(){
+  if (cfg.mock) return setStatus("warn", "chế độ tập dượt");
+  try {
+    const h = await (await fetch(base() + "/health")).json();
+    if (!h.ready) setStatus("warn", "server đang tải model…");
+    else if (h.busy) setStatus("ok", "agent đang bận");
+    else setStatus("ok", "agent sẵn sàng");
+    return h.ready;
+  } catch(e){ setStatus("err", "không kết nối được"); return false; }
+}
+
+async function loadMeta(){
+  if (cfg.mock) meta = MOCK_META;
+  else {
+    try { meta = await (await fetch(base() + "/meta")).json(); }
+    catch(e){ meta = {businesses: [], samples: []}; }
+  }
+  $("biz").innerHTML = meta.businesses.map(b => `<option value="${esc(b.id)}">${esc(b.id)}${b.name ? " — " + esc(b.name) : ""}</option>`).join("");
+  const d = meta.samples[0]?.as_of_date || new Date().toISOString().slice(0,10);
+  $("date").value = d;
+  $("chips").innerHTML = "";
+  meta.samples.slice(0, 5).forEach(s => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "chip"; b.textContent = s.question;
+    b.onclick = () => { $("biz").value = s.business_id; $("date").value = s.as_of_date; send(s.question); };
+    $("chips").appendChild(b);
+  });
+}
+
+/* ============ HIỂN THỊ ============ */
+function scrollDown(){ const c = $("chat"); c.scrollTop = c.scrollHeight; }
+
+function addUser(text, ctx){
+  $("welcome")?.remove();
+  const el = document.createElement("div");
+  el.className = "msg user";
+  el.innerHTML = `<div class="avatar">Bạn</div><div class="bubble"><div class="meta" style="color:#cfe0ff">${esc(ctx)}</div>${esc(text)}</div>`;
+  $("messages").appendChild(el); scrollDown();
+}
+
+function addBot(){
+  const el = document.createElement("div");
+  el.className = "msg bot";
+  el.innerHTML = `<div class="avatar">AI</div><div class="bubble">
+    <div class="ans"></div>
+    <details class="proc" open><summary>🧠 Quá trình của agent</summary><div class="steps"></div>
+      <div class="working"><span class="typing"><span></span><span></span><span></span></span><span class="wtext">Agent đang đọc dữ liệu…</span></div>
+    </details></div>`;
+  $("messages").appendChild(el); scrollDown();
+  return {
+    ans: el.querySelector(".ans"), steps: el.querySelector(".steps"),
+    working: el.querySelector(".working"), wtext: el.querySelector(".wtext"), shown: 0
+  };
+}
+
+function renderStep(s){
+  let h = `<div class="step"><div class="h">Bước ${s.step}</div>`;
+  if (s.reasoning) h += `<details class="r"><summary>💭 Suy luận của model</summary><pre>${esc(s.reasoning)}</pre></details>`;
+  if (s.said) h += `<div>${esc(s.said)}</div>`;
+  for (const c of s.calls || []) {
+    const a = c.arguments || {};
+    const deny = c.permission === "deny" ? `<span class="deny"> · bị từ chối</span>` : "";
+    if (c.name === "python") {
+      h += `<div class="call"><div class="t">🐍 python${deny}</div><pre>${esc(a.code)}</pre><div class="t">kết quả</div><pre class="out">${esc(c.result)}</pre></div>`;
+    } else if (c.name === "search_rules") {
+      h += `<div class="call"><div class="t">📖 tra cứu quy tắc: “${esc(a.query)}”</div><pre class="out">${esc(c.result)}</pre></div>`;
+    } else if (c.name === "submit_answer") {
+      h += `<div class="call"><div class="t">✅ nộp đáp án</div><pre>${esc(JSON.stringify(a))}</pre><pre class="out">${esc(c.result)}</pre></div>`;
+    } else {
+      h += `<div class="call"><div class="t">${esc(c.name)}</div><pre>${esc(JSON.stringify(a))}</pre></div>`;
+    }
+  }
+  if (s.nudged) h += `<div class="meta">Agent dừng mà chưa gọi công cụ → harness nhắc làm tiếp.</div>`;
+  return h + `</div>`;
+}
+
+function renderFinal(f){
+  if (!f) return `<span class="warnbox">Agent không trả về đáp án.</span>`;
+  const a = f.answer, badge = `<span class="badge">${esc(f.type)}</span>`;
+  switch (f.type) {
+    case "number":  return `<div class="big">${esc(fmtNum(a))}${badge}</div>`;
+    case "percent": return `<div class="big">${esc(fmtNum(a))}%${badge}</div>`;
+    case "boolean": return `<div class="big">${a ? "Có" : "Không"}${badge}</div>`;
+    case "date": case "string": return `<div class="big">${esc(a)}${badge}</div>`;
+    case "list": return `<div class="meta">Danh sách${badge}</div><ul class="ans">${(a||[]).map(v=>`<li>${esc(v)}</li>`).join("")}</ul>`;
+    case "table": {
+      const cols = (a?.columns || []).map(c => `<th>${esc(c)}</th>`).join("");
+      const rows = (a?.rows || []).map(r => `<tr>${r.map(v => `<td>${esc(typeof v === "number" ? fmtNum(v) : v)}</td>`).join("")}</tr>`).join("");
+      return `<div class="meta">Bảng${badge}</div><div class="tablewrap"><table><tr>${cols}</tr>${rows}</table></div>`;
+    }
+    case "unanswerable": return `<div class="warnbox"><b>Dữ liệu không đủ để trả lời.</b><br>${esc(f.reason)}</div>`;
+    default: return `<div class="warnbox">Agent chưa đủ chắc chắn để trả lời (abstain).</div>`;
+  }
+}
+
+function update(view, data){
+  const steps = data.steps || [];
+  for (; view.shown < steps.length; view.shown++) view.steps.insertAdjacentHTML("beforeend", renderStep(steps[view.shown]));
+  if (data.status === "queued") view.wtext.textContent = "Đang xếp hàng…";
+  else if (data.status === "running") view.wtext.textContent = `Agent đang làm việc… bước ${view.shown + 1} · ${data.elapsed || 0}s`;
+  if (data.status === "done") {
+    view.working.remove();
+    const r = data.result || {};
+    view.ans.innerHTML = renderFinal(r.final) + `<div class="meta" style="margin-top:8px">${esc(r.stage || "")} · ${view.shown} bước · ${data.elapsed || 0}s</div>`;
+  } else if (data.status === "error") {
+    view.working.remove();
+    view.ans.innerHTML = `<div class="errbox">Server gặp lỗi khi chạy agent.</div><pre>${esc(data.error)}</pre>`;
+  }
+  scrollDown();
+}
+
+/* ============ GỌI AGENT ============ */
+async function runReal(question, view){
+  const body = {question, business_id: $("biz").value, as_of_date: $("date").value};
+  const res = await fetch(base() + "/chat", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  const {job_id} = await res.json();
+  while (true) {
+    await sleep(1200);
+    const data = await (await fetch(`${base()}/jobs/${job_id}`)).json();
+    update(view, data);
+    if (data.status === "done" || data.status === "error") return;
+  }
+}
+
+async function runMock(question, view){
+  const steps = [
+    {step:1, reasoning:"Câu hỏi hỏi doanh thu của ngày hôm qua. Hôm nay là 2026-08-16 nên hôm qua là 2026-08-15. Cần xem bảng đơn hàng và quy tắc tính doanh thu.", calls:[
+      {name:"search_rules", arguments:{query:"cách tính doanh thu"}, permission:"allow", result:"R12: Doanh thu = tổng thành tiền các đơn có trạng thái 'Hoàn thành'. Đơn huỷ không tính."}]},
+    {step:2, reasoning:"Lọc đơn hoàn thành ngày 2026-08-15 và cộng thành tiền.", calls:[
+      {name:"python", arguments:{code:"d = don_hang.copy()\nd['ngay'] = pd.to_datetime(d['ngay'])\nd['tien'] = pd.to_numeric(d['thanh_tien'], errors='coerce')\nx = d[(d['ngay'] == '2026-08-15') & (d['trang_thai'] == 'Hoàn thành')]\nprint(len(d), len(x))\nx['tien'].sum()"}, permission:"allow", result:"412 37\n4825000.0"}]},
+    {step:3, reasoning:"Có 37 đơn hợp lệ, tổng 4.825.000. Đã kiểm tra số dòng trước và sau khi lọc. Nộp đáp án.", calls:[
+      {name:"submit_answer", arguments:{type:"number", answer:4825000}, permission:"allow", result:"Answer recorded."}]}
+  ];
+  const t0 = Date.now(); let shown = [];
+  update(view, {status:"queued", steps:[]}); await sleep(900);
+  for (const s of steps) {
+    update(view, {status:"running", steps:shown, elapsed:Math.round((Date.now()-t0)/1000)});
+    await sleep(2600); shown = shown.concat(s);
+  }
+  update(view, {status:"done", steps:shown, elapsed:Math.round((Date.now()-t0)/1000),
+    result:{final:{type:"number", answer:4825000}, stage:"submitted at step 3"}});
+}
+
+async function send(text){
+  text = text.trim();
+  if (!text || busy) return;
+  if (!$("biz").value) { alert("Chưa có doanh nghiệp nào. Kiểm tra kết nối server trong ⚙ Cài đặt."); return; }
+  busy = true; $("sendBtn").disabled = true;
+  addUser(text, `${$("biz").value} · ${$("date").value}`);
+  const view = addBot();
+  try { await (cfg.mock ? runMock : runReal)(text, view); await checkHealth(); }
+  catch(e){
+    view.working?.remove();
+    view.ans.innerHTML = `<div class="errbox">Không gọi được agent: ${esc(e.message)}</div><div class="meta">Kiểm tra địa chỉ server trong ⚙ Cài đặt, và server đã in dòng READY chưa.</div>`;
+    setStatus("err", "lỗi kết nối");
+  }
+  busy = false; $("sendBtn").disabled = false; $("input").focus();
+}
+
+/* ============ SỰ KIỆN ============ */
+$("form").addEventListener("submit", e => { e.preventDefault(); const t = $("input").value; $("input").value = ""; grow(); send(t); });
+$("input").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("form").requestSubmit(); }});
+function grow(){ const i = $("input"); i.style.height = "auto"; i.style.height = Math.min(i.scrollHeight, 140) + "px"; }
+$("input").addEventListener("input", grow);
+$("clearBtn").onclick = () => { $("messages").innerHTML = `<div class="welcome" id="welcome"><h2>Xin chào 👋</h2><div>Chọn doanh nghiệp, đặt câu hỏi — agent sẽ tự viết code pandas, kiểm tra rồi trả lời.</div></div>`; };
+$("settingsBtn").onclick = () => { $("url").value = cfg.url; $("mock").checked = cfg.mock; $("dlg").showModal(); };
+$("saveBtn").onclick = async () => {
+  cfg = {url: $("url").value.trim(), mock: $("mock").checked};
+  localStorage.setItem("zaic_cfg", JSON.stringify(cfg));
+  $("dlg").close(); await checkHealth(); await loadMeta();
+};
+$("testBtn").onclick = async () => {
+  try { const r = await fetch($("url").value.trim().replace(/\/+$/, "") + "/health"); const h = await r.json();
+        alert(h.ready ? "Kết nối thành công ✅" : "Server chạy nhưng model đang tải ⏳"); }
+  catch(e){ alert("Không kết nối được ❌\nKiểm tra địa chỉ và server đã chạy chưa."); }
+};
+
+(async () => {
+  const ready = await checkHealth(); await loadMeta();
+  setInterval(async () => {  // the server may still be loading the model when the page opens: reload the lists once it is ready
+    const ok = await checkHealth();
+    if (ok && !cfg.mock && !meta.businesses.length) await loadMeta();
+  }, 5000);
+})();
+</script>
+</body>
+</html>
